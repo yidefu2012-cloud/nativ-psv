@@ -71,7 +71,7 @@ def manifest_text(package, label, version_code=1, version_name="1.0", target_sdk
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:hardwareAccelerated="true"
         android:extractNativeLibs="true" android:enableOnBackInvokedCallback="false">
         <activity android:name="{SETUP}" android:label="{escape(label, {'"': '&quot;'})}" android:exported="true"
-            android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
+            android:launchMode="singleTask" android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
             <intent-filter>
@@ -85,7 +85,7 @@ def manifest_text(package, label, version_code=1, version_name="1.0", target_sdk
             </intent-filter>
         </activity>
         <activity android:name="{ACTIVITY}" android:label="{escape(label, {'"': '&quot;'})}"
-            android:process=":game" android:screenOrientation="sensorLandscape"
+            android:process=":game" android:screenOrientation="landscape"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true" android:exported="false">
         </activity>

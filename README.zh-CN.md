@@ -2,7 +2,7 @@
 
 [English](ANDROID.md) · [项目介绍和编译前提](README.md)
 
-基于 [Luufen/nativ-SP](https://github.com/Luufen/nativ-SP) 的 93bf363 提交。首个启用预设的游戏是《神秘海域：黄金深渊》PCSD00001。其他包名默认沿用原启动页。添加配置只会调整已有的运行能力，无法补齐游戏缺少的系统接口。
+基于 [Luufen/nativ-SP](https://github.com/Luufen/nativ-SP) 的 93bf363 提交。已启用预设的游戏是《神秘海域：黄金深渊》PCSD00001 和《讨鬼传 极》PCSH00110（弧形四键与触摸视角，无陀螺仪瞄准）。其他包名默认沿用原启动页。添加配置只会调整已有的运行能力，无法补齐游戏缺少的系统接口。
 
 ## 使用方法
 

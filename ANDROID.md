@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md) · [Project and build prerequisites](README.md)
 
-This fork extends [Luufen/nativ-SP](https://github.com/Luufen/nativ-SP) at 93bf363. Only local.nativ.pcsd00001 currently opts in. A profile tunes an already supported game. It cannot add missing runtime support.
+This fork extends [Luufen/nativ-SP](https://github.com/Luufen/nativ-SP) at 93bf363. Enabled packages: local.nativ.pcsd00001 (aim, arc, hidden menu, gyro) and local.nativ.pcsh00110 (arc and touch look, no aim). A profile tunes an already supported game. It cannot add missing runtime support.
 
 ## Play
 

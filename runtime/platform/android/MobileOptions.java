@@ -24,6 +24,7 @@ final class MobileOptions {
             if(options.aim) Os.setenv("NATIV_MOBILE_AIM","1",true);
             if(options.arc) Os.setenv("NATIV_MOBILE_ARC","1",true);
             if(options.hideMenu) Os.setenv("NATIV_HIDE_MENU","1",true);
+            if(options.swapLR) Os.setenv("NATIV_MOBILE_SWAP_LR","1",true);
             File ext=a.getExternalFilesDir(null);
             if(ext==null) ext=a.getFilesDir();
             int tier=Profile.selected(ext);
@@ -39,7 +40,7 @@ final class MobileOptions {
                 File previous=new File(ext,tier==2?"settings-hq3.ini":"settings-hq2.ini");
                 if(previous.isFile())lines.addAll(Files.readAllLines(previous.toPath(),StandardCharsets.UTF_8));
                 File temp=new File(ext,hq.getName()+".tmp");
-                Files.write(temp.toPath(),Profile.make(lines,tier),StandardCharsets.UTF_8);
+                Files.write(temp.toPath(),Profile.make(lines,tier,a.getPackageName()),StandardCharsets.UTF_8);
                 Files.move(temp.toPath(),hq.toPath());
             }
             Os.setenv("RECOMP_SETTINGS",hq.getAbsolutePath(),true);
@@ -73,10 +74,15 @@ final class MobileOptions {
         final Button quality=new Button(a);
         quality.setTag("hqPicker");
         final String[] labels= !chinese() ? new String[]{"Low · 1080p / 30 FPS","Medium · 1080p / 60 FPS","High · 2K+ / 60 FPS"} : new String[]{"低档 · 1080p / 30 FPS","中档 · 1080p / 60 FPS","高档 · 2K+ / 60 FPS"};
+        final boolean tkNative = "local.nativ.pcsh00110".equals(a.getPackageName());
+        if (tkNative) labels[0] = chinese() ? "低档 · 960×544 / 30 FPS" : "Low · 960×544 / 30 FPS";
+        final String[] detail = tkNative
+            ? (chinese() ? new String[]{"低档   960×544 · 30 FPS · 2× 过滤","中档   1080p · 60 FPS · 8× 过滤","高档   2K+ · 60 FPS · 8× 过滤"} : new String[]{"Low   960×544 · 30 FPS · 2× filter","Medium   1080p · 60 FPS · 8× filter","High   2K+ · 60 FPS · 8× filter"})
+            : (!chinese() ? labels : new String[]{"低档   1080p · 30 FPS · 2× 过滤","中档   1080p · 60 FPS · 8× 过滤","高档   2K+ · 60 FPS · 8× 过滤"});
         quality.setText((chinese()?"画质预设  ":"Quality  ")+labels[Profile.selected(folder)]);
         quality.setOnClickListener(v -> new AlertDialog.Builder(a)
             .setTitle(chinese()?"画质与目标帧率 · 下次启动游戏生效":"Quality and target FPS on next start")
-            .setSingleChoiceItems(!chinese()?labels:new String[]{"低档   1080p · 30 FPS · 2× 过滤","中档   1080p · 60 FPS · 8× 过滤","高档   2K+ · 60 FPS · 8× 过滤"},Profile.selected(folder),(dialog,index)->{
+            .setSingleChoiceItems(detail,Profile.selected(folder),(dialog,index)->{
                 try{
                     Profile.select(folder,index);
                     quality.setText((chinese()?"画质预设  ":"Quality  ")+labels[index]);

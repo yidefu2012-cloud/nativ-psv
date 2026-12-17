@@ -5,21 +5,24 @@ import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 final class Profile {
     static final class Options {
-        final boolean aim, arc, hideMenu, sustained;
+        final boolean aim, arc, hideMenu, sustained, swapLR;
         final int refresh;
         final String language;
-        Options(boolean aim, boolean arc, boolean hideMenu, boolean sustained, int refresh, String language) {
+        Options(boolean aim, boolean arc, boolean hideMenu, boolean sustained, int refresh, String language, boolean swapLR) {
             this.aim=aim;
             this.arc=arc;
             this.hideMenu=hideMenu;
             this.sustained=sustained;
             this.refresh=refresh;
             this.language=language;
+            this.swapLR=swapLR;
         }
     }
     static Options forPackage(String name) {
         if ("local.nativ.pcsd00001".equals(name))
-            return new Options(true, true, true, true, 60, "zh_hant");
+            return new Options(true, true, true, true, 60, "zh_hant", false);
+        if ("local.nativ.pcsh00110".equals(name))
+            return new Options(false, true, false, true, 60, "zh_hans", true);
         return null;
     }
 
@@ -40,6 +43,12 @@ final class Profile {
         }
         if (options.language != null && src.stream().noneMatch(line -> line.trim().matches("game_lang\\s*=.*")))
             dst.add("game_lang = "+options.language);
+        if (options.arc && !options.aim) {
+            if (src.stream().noneMatch(line -> line.trim().matches("touch_look\\s*=.*"))) dst.add("touch_look = 1");
+            if (src.stream().noneMatch(line -> line.trim().matches("touch_panel_drag\\s*=.*"))) dst.add("touch_panel_drag = 1");
+            if (src.stream().noneMatch(line -> line.trim().matches("touch_dpad\\s*=.*"))) dst.add("touch_dpad = 1");
+            if (src.stream().noneMatch(line -> line.trim().matches("osb_dpad\\s*=.*"))) dst.add("osb_dpad = 0");
+        }
         dst.add("aspect = "+(stretch(dir)?"stretch":"fit"));
         if(src.equals(dst))return;
         Path temp=new File(dir,profile.getName()+".aspect.tmp").toPath();
@@ -59,7 +68,8 @@ final class Profile {
         java.nio.file.Files.write(temp,new byte[]{(byte)index});
         java.nio.file.Files.move(temp,new java.io.File(dir,"hq4-tier").toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
-    static List<String> make(List<String> lines, int tier) {
+    static List<String> make(List<String> lines, int tier) { return make(lines, tier, null); }
+    static List<String> make(List<String> lines, int tier, String pkg) {
         Map<String,String> values=new LinkedHashMap<>();
         for(String l:lines){
             int i=l.indexOf('=');
@@ -75,6 +85,11 @@ final class Profile {
         values.put("fsr","0");
         values.put("sharpen","0.35");
         values.put("present_mode","vsync");
+        if ("local.nativ.pcsh00110".equals(pkg)) {
+            values.put("render_scale",tier==2?"3":tier==0?"1":"2");
+            values.put("post_aa",tier==2?"1":"0");
+            values.put("sharpen",tier==2?"0.35":"0");
+        }
         List<String> result=new ArrayList<>();
         for(Map.Entry<String,String> e:values.entrySet()) result.add(e.getKey()+" = "+e.getValue());
         return result;
