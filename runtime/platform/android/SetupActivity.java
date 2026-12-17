@@ -73,6 +73,7 @@ public class SetupActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         File ext = getExternalFilesDir(null);
         fs = new File(ext != null ? ext : getFilesDir(), "fs");
         drivers = new DriverStore(this);

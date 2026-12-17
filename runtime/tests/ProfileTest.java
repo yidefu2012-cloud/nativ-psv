@@ -7,7 +7,19 @@ import java.util.*;
 public class ProfileTest {
     public static void main(String[] args) throws Exception {
         Profile.Options opts = Profile.forPackage("local.nativ.pcsd00001");
-        assert opts.aim && opts.arc && opts.hideMenu;
+        assert opts.aim && opts.arc && opts.hideMenu && !opts.swapLR;
+        Profile.Options tk = Profile.forPackage("local.nativ.pcsh00110");
+        assert tk != null && !tk.aim && tk.arc && !tk.hideMenu && tk.sustained && tk.swapLR && tk.refresh == 60 && "zh_hans".equals(tk.language);
+        List<String> tkLow = Profile.make(Arrays.asList(), 0, "local.nativ.pcsh00110");
+        assert tkLow.contains("render_scale = 1") && tkLow.contains("frame_rate = 30") && tkLow.contains("post_aa = 0") && tkLow.contains("sharpen = 0");
+        List<String> tkPreset = Profile.make(Arrays.asList(), 1, "local.nativ.pcsh00110");
+        assert tkPreset.contains("render_scale = 2") && tkPreset.contains("frame_rate = 60") && tkPreset.contains("post_aa = 0") && tkPreset.contains("sharpen = 0");
+        List<String> tkHigh = Profile.make(Arrays.asList(), 2, "local.nativ.pcsh00110");
+        assert tkHigh.contains("render_scale = 3") && tkHigh.contains("post_aa = 1") && tkHigh.contains("sharpen = 0.35");
+        List<String> ucLow = Profile.make(Arrays.asList(), 0, "local.nativ.pcsd00001");
+        assert ucLow.contains("render_scale = 2") && ucLow.contains("post_aa = 1") && ucLow.contains("sharpen = 0.35");
+        List<String> ucPreset = Profile.make(Arrays.asList(), 1, "local.nativ.pcsd00001");
+        assert ucPreset.contains("post_aa = 1") && ucPreset.contains("sharpen = 0.35");
         assert Profile.forPackage("local.nativ.other") == null;
         File dir = Files.createTempDirectory("nativ-test").toFile();
         assert Profile.stretch(dir) && Profile.selected(dir) == 0;
@@ -37,6 +49,12 @@ public class ProfileTest {
         assert Profile.selected(dir) == 0;
         Files.delete(dir.toPath().resolve("hq4-tier"));
         Profile.setStretch(dir, true);
+        Path tkp = dir.toPath().resolve("tk-profile.ini");
+        Files.write(tkp, Arrays.asList("render_scale = 2", "touch_look = 0"));
+        Profile.applyAspect(dir, tkp.toFile(), tk);
+        Profile.applyAspect(dir, tkp.toFile(), tk);
+        assert Files.readAllLines(tkp).equals(Arrays.asList("render_scale = 2", "touch_look = 0", "game_lang = zh_hans", "touch_panel_drag = 1", "touch_dpad = 1", "osb_dpad = 0", "aspect = stretch"));
+        Files.delete(tkp);
         Files.delete(dir.toPath());
         System.out.println("12 profile switches passed");
     }

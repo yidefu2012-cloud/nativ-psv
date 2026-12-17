@@ -91,8 +91,14 @@ static inline void osb_mobile_layout(OsbLayout *L, float w, float h, float size,
 	OsbCtrl *c = L->c;
 	/* (AIM-BIG) L and R are the keys a thumb goes for while the other thumb steers the camera: taller and wider
 	 * than the small ones, so a shot or a re-aim does not miss its key */
-	c[OSB_L] = (OsbCtrl){m, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_L, "L"};
-	c[OSB_R] = (OsbCtrl){w - m - 2.6f * u, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_R, "R"};
+	/* (SWAP-LR) a title that leans on R (Toukiden's R combos) can put R in the left corner and L in the right: NATIV_MOBILE_SWAP_LR, set by its Android profile */
+	if (getenv("NATIV_MOBILE_SWAP_LR")) {
+		c[OSB_L] = (OsbCtrl){w - m - 2.6f * u, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_L, "L"};
+		c[OSB_R] = (OsbCtrl){m, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_R, "R"};
+	} else {
+		c[OSB_L] = (OsbCtrl){m, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_L, "L"};
+		c[OSB_R] = (OsbCtrl){w - m - 2.6f * u, m, 2.6f * u, 1.5f * u, 0, OSB_BIT_R, "R"};
+	}
 	/* (THUMB-01) the two thumb clusters -- the left stick and the face diamond -- are mirror images of each other: the
 	 * same size (3 units of u2, a third bigger than the rest), the same distance in from the screen's edge (m2), the
 	 * same height (cy, at the bottom). The D-pad and the right stick sit above their column, half a unit apart (window.c's

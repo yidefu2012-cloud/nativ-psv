@@ -22,6 +22,10 @@
 #include "usse.h"
 #include "platform.h"
 #include "gaps.h"   /* GAPS-01 */
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#define GFX_NEON 1   /* (ANDROID-YUV-NEON) ARM64 decode fast paths below */
+#endif
 
 static GfxTarget target;
 /* depth buffers, one per depth/stencil surface address (ds_data; t->data, the COLOUR address, for
@@ -995,6 +999,75 @@ static void decode_rgba8_generic(const GfxTexture *t, uint8_t *out) {   /* every
 	}
 }
 static int pvrtc_slow(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_SOFT_PVRTC_SLOW") != 0; return v; }   /* RECOMP_SOFT_PVRTC_SLOW=1: PVRTC levels decoded texel by texel for the GPU backend, as before */
+#ifdef GFX_NEON
+/* (ANDROID-YUV-NEON) YUV420P2 (base 0x90000000, P2 interleaved chroma) in a linear layout: the movie frames --
+ * 960x544, one new frame every second game frame while a CRI video plays. The scalar path below takes 5-6 ms a frame
+ * decoding them; here 8 pixels (two rows at once, sharing the chroma pair) per iteration, in float32 with the same
+ * operations and order as the scalar path's tables (the build passes -ffp-contract=off, so every product and sum
+ * rounds exactly as the scalar code's does: the bytes are identical). Falls back to the scalar path for other layouts
+ * or an explicit row stride. */
+static void yuv420p2_px(const uint8_t *yp, const uint8_t *cp, uint8_t *p, int full, int swap) {
+	const int yy = *yp, a = cp[0], b = cp[1], uu = swap ? a : b, vv = swap ? b : a;
+	const float Y = full ? yy / 255.f : (yy - 16) * (1.f / 219.f);
+	const float Cu = full ? (uu - 128) / 255.f : (uu - 128) * (1.f / 224.f), Cv = full ? (vv - 128) / 255.f : (vv - 128) * (1.f / 224.f);
+	float r = Y + 1.402f * Cv, g = Y - 0.344136f * Cu - 0.714136f * Cv, bl = Y + 1.772f * Cu;
+	r = r < 0 ? 0 : r > 1 ? 1 : r; g = g < 0 ? 0 : g > 1 ? 1 : g; bl = bl < 0 ? 0 : bl > 1 ? 1 : bl;
+	p[0] = (uint8_t)(r * 255.f + 0.5f); p[1] = (uint8_t)(g * 255.f + 0.5f); p[2] = (uint8_t)(bl * 255.f + 0.5f); p[3] = 255;
+}
+static void yuv420p2_linear_neon(const GfxTexture *t, uint8_t *out) {
+	const uint32_t w = t->width ? t->width : 1, h = t->height ? t->height : 1;
+	const uint32_t sw = (t->format >> 12) & 7, st = (uint32_t)tex_stride(t);
+	const int full = sw >= 2, swap = sw & 1;
+	const uint8_t *c = G(t->data + st * h);
+	const float32x4_t v0 = vdupq_n_f32(0.f), v1 = vdupq_n_f32(1.f), vp5 = vdupq_n_f32(0.5f), v255 = vdupq_n_f32(255.f);
+	const float32x4_t kr = vdupq_n_f32(1.402f), kgu = vdupq_n_f32(0.344136f), kgv = vdupq_n_f32(0.714136f), kb = vdupq_n_f32(1.772f);
+	const float32x4_t ky = vdupq_n_f32(1.f / 219.f), kc = vdupq_n_f32(1.f / 224.f);
+	const int32x4_t i16 = vdupq_n_s32(16), i128 = vdupq_n_s32(128);
+	const uint32x4_t ff = vdupq_n_u32(0xFF000000u);
+	for (uint32_t y = 0; y < h; y += 2) {
+		const int rows = (y + 1 < h) ? 2 : 1;
+		const uint8_t *yr0 = G(t->data + y * st), *yr1 = rows == 2 ? yr0 + st : yr0;
+		const uint8_t *cr = c + (size_t)(y >> 1) * st;
+		uint8_t *o0 = out + (size_t)4 * y * w, *o1 = o0 + (size_t)4 * w;
+		uint32_t x = 0;
+		for (; x + 8 <= w; x += 8) {
+			uint8x8_t ab = vld1_u8(cr + (x >> 1) * 2);   /* a0 b0 a1 b1 a2 b2 a3 b3: 4 chroma pairs, 8 pixels */
+			uint8x8_t a8 = vuzp1_u8(ab, ab), b8 = vuzp2_u8(ab, ab);   /* the low four bytes each */
+			float32x4_t ca = vcvtq_f32_s32(vsubq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(vmovl_u8(a8)))), i128));
+			float32x4_t cb = vcvtq_f32_s32(vsubq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(vmovl_u8(b8)))), i128));
+			if (full) { ca = vdivq_f32(ca, v255); cb = vdivq_f32(cb, v255); } else { ca = vmulq_f32(ca, kc); cb = vmulq_f32(cb, kc); }
+			/* each chroma sample serves two adjacent pixels: [c0,c0,c1,c1] for the first four, [c2,c2,c3,c3] for the rest */
+			const float32x2_t al = vget_low_f32(ca), ah = vget_high_f32(ca), bl = vget_low_f32(cb), bh = vget_high_f32(cb);
+			const float32x4_t ca2[2] = { vcombine_f32(vzip1_f32(al, al), vzip2_f32(al, al)), vcombine_f32(vzip1_f32(ah, ah), vzip2_f32(ah, ah)) };
+			const float32x4_t cb2[2] = { vcombine_f32(vzip1_f32(bl, bl), vzip2_f32(bl, bl)), vcombine_f32(vzip1_f32(bh, bh), vzip2_f32(bh, bh)) };
+			uint16x8_t y16r[2];
+			for (int r = 0; r < rows; r++) y16r[r] = vmovl_u8(vld1_u8((r ? yr1 : yr0) + x));
+			for (int half = 0; half < 2; half++) {
+				const float32x4_t cu = swap ? ca2[half] : cb2[half], cv = swap ? cb2[half] : ca2[half];
+				const float32x4_t tr = vmulq_f32(kr, cv), tgu = vmulq_f32(kgu, cu), tgv = vmulq_f32(kgv, cv), tb = vmulq_f32(kb, cu);
+				for (int r = 0; r < rows; r++) {
+					uint32x4_t yu = vmovl_u16(half ? vget_high_u16(y16r[r]) : vget_low_u16(y16r[r]));
+					float32x4_t yf = full ? vdivq_f32(vcvtq_f32_u32(yu), v255)
+					                      : vmulq_f32(vcvtq_f32_s32(vsubq_s32(vreinterpretq_s32_u32(yu), i16)), ky);
+					float32x4_t rr = vminq_f32(vmaxq_f32(vaddq_f32(yf, tr), v0), v1);
+					float32x4_t gg = vminq_f32(vmaxq_f32(vsubq_f32(vsubq_f32(yf, tgu), tgv), v0), v1);
+					float32x4_t bb = vminq_f32(vmaxq_f32(vaddq_f32(yf, tb), v0), v1);
+					uint32x4_t ri = vcvtq_u32_f32(vaddq_f32(vmulq_f32(rr, v255), vp5));
+					uint32x4_t gi = vcvtq_u32_f32(vaddq_f32(vmulq_f32(gg, v255), vp5));
+					uint32x4_t bi = vcvtq_u32_f32(vaddq_f32(vmulq_f32(bb, v255), vp5));
+					uint32x4_t px = vorrq_u32(vorrq_u32(ri, vshlq_n_u32(gi, 8)), vorrq_u32(vshlq_n_u32(bi, 16), ff));
+					vst1q_u32((uint32_t *)((r ? o1 : o0) + (size_t)4 * x + 16 * half), px);
+				}
+			}
+		}
+		for (uint32_t xx = x; xx < w; xx++) {
+			const uint8_t *cp = cr + (xx >> 1) * 2;
+			yuv420p2_px(yr0 + xx, cp, o0 + (size_t)4 * xx, full, swap);
+			if (rows == 2) yuv420p2_px(yr1 + xx, cp, o1 + (size_t)4 * xx, full, swap);
+		}
+	}
+}
+#endif
 void gfx_decode_texture_rgba8(const GfxTexture *t, uint8_t *out) {
 	uint32_t w = t->width ? t->width : 1, h = t->height ? t->height : 1;
 	uint32_t base = t->format & 0xff000000u, sw = (t->format >> 12) & 7;
@@ -1027,37 +1100,74 @@ void gfx_decode_texture_rgba8(const GfxTexture *t, uint8_t *out) {
 		/* P4 / P8: each index's palette entry, its bytes placed as U8U8U8U8's are (texel_raw, apply_swizzle). Persona 4
 		 * Dancing's UI panels: a 1024x512 P8 took 12 ms through texel(), redecoded whenever the game rewrote it */
 		static const int8_t m[8][4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {3, 2, 1, 0}, {1, 2, 3, 0}, {0, 1, 2, -1}, {2, 1, 0, -1}, {3, 2, 1, -1}, {1, 2, 3, -1}};
-		uint8_t pal[256][4]; int n = base == 0x95000000u ? 256 : 16;
+		/* (ANDROID-PAL-FAST) the palette as 32-bit pixels (R | G<<8 | B<<16 | A<<24, the bytes pal[i][0..3] on a
+		 * little-endian host) and the two layouts the GPU backend sees most walked as rows: linear, and tiled as 32x32
+		 * tiles whose rows are 32 consecutive texels. Toukiden streams its 2048x2048 P8 textures through one guest
+		 * address in batches (each a 16 MB RGBA upload, 10-27 ms decoded texel by texel); both layouts now take the
+		 * same table lookups a row at a time. Swizzled (layout 1) keeps texel_index. */
+		uint32_t pal[256]; int n = base == 0x95000000u ? 256 : 16;
 		for (int i = 0; i < n; i++) {
 			uint32_t v = t->palette ? RD32(t->palette + 4 * (uint32_t)i) : 0;
 			uint8_t c[4] = { (uint8_t)(v & 0xff), (uint8_t)((v >> 8) & 0xff), (uint8_t)((v >> 16) & 0xff), (uint8_t)(v >> 24) };
-			for (int k = 0; k < 4; k++) pal[i][k] = m[sw][k] < 0 ? 255 : c[m[sw][k]];
+			uint8_t q[4]; for (int k = 0; k < 4; k++) q[k] = m[sw][k] < 0 ? 255 : c[m[sw][k]];
+			pal[i] = (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24;
 		}
-		for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) {
-			uint32_t i = texel_index(t, x, y), idx = base == 0x95000000u ? RD8(t->data + i) : (RD8(t->data + i / 2) >> (4 * (i & 1))) & 15;
-			memcpy(out + 4 * (y * w + x), pal[idx], 4);
+		const int lay = (t->u_mode >> 4) & 3, p8 = base == 0x95000000u; const uint32_t st = (uint32_t)tex_stride(t);
+		if (lay == 0) {
+			const size_t rs = p8 ? st : (st >> 1);
+			for (uint32_t y = 0; y < h; y++) {
+				const uint8_t *src = G(t->data + (uint32_t)((size_t)y * rs)); uint32_t *dst = (uint32_t *)(out + (size_t)4 * y * w);
+				if (p8) {
+					uint32_t x = 0; for (; x + 4 <= w; x += 4) dst[x] = pal[src[x]], dst[x + 1] = pal[src[x + 1]], dst[x + 2] = pal[src[x + 2]], dst[x + 3] = pal[src[x + 3]];
+					for (; x < w; x++) dst[x] = pal[src[x]];
+				} else for (uint32_t x = 0; x < w; x++) dst[x] = pal[(src[x >> 1] >> (4 * (x & 1))) & 15];
+			}
+		} else if (lay == 2) {
+			const uint32_t tw = (w + 31) / 32, th = (h + 31) / 32;
+			for (uint32_t ty = 0; ty < th; ty++) for (uint32_t tx = 0; tx < tw; tx++) {
+				const uint32_t x0 = tx * 32, y0 = ty * 32, xw = w - x0 < 32 ? w - x0 : 32, yh = h - y0 < 32 ? h - y0 : 32;
+				const uint8_t *tile = G(t->data + (uint32_t)(((size_t)ty * tw + tx) * (p8 ? 1024 : 512)));
+				if (p8) for (uint32_t ry = 0; ry < yh; ry++) {
+					const uint8_t *src = tile + ry * 32; uint32_t *dst = (uint32_t *)(out + (size_t)4 * ((y0 + ry) * w + x0));
+					uint32_t x = 0; for (; x + 4 <= xw; x += 4) dst[x] = pal[src[x]], dst[x + 1] = pal[src[x + 1]], dst[x + 2] = pal[src[x + 2]], dst[x + 3] = pal[src[x + 3]];
+					for (; x < xw; x++) dst[x] = pal[src[x]];
+				} else for (uint32_t ry = 0; ry < yh; ry++) {
+					const uint8_t *src = tile + ry * 16; uint32_t *dst = (uint32_t *)(out + (size_t)4 * ((y0 + ry) * w + x0));
+					for (uint32_t x = 0; x < xw; x++) dst[x] = pal[(src[x >> 1] >> (4 * (x & 1))) & 15];
+				}
+			}
+		} else for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) {
+			uint32_t i = texel_index(t, x, y), idx = p8 ? RD8(t->data + i) : (RD8(t->data + i / 2) >> (4 * (i & 1))) & 15;
+			memcpy(out + 4 * ((size_t)y * w + x), &pal[idx], 4);
 		}
 		fast = 1;
 	} else if (base == 0x90000000u || base == 0x91000000u) {
-		/* YUV420P2 / P3 (a movie's frames: CRI Mana's, every one re-uploaded): yuv_texel's arithmetic, its products from
-		 * tables (the same float operations in the same order: the same bytes), a row at a time. 960x544 took ~12 ms
-		 * through texel() -- over a 60 fps frame by itself */
-		const uint32_t st = (uint32_t)tex_stride(t), c = t->data + st * h; const int full = sw >= 2;
-		float ty[256], tr[256], tgu[256], tgv[256], tb[256];
-		for (int k = 0; k < 256; k++) {
-			float Y = full ? k / 255.f : (k - 16) * (1.f / 219.f), C = full ? (k - 128) / 255.f : (k - 128) * (1.f / 224.f);
-			ty[k] = Y; tr[k] = 1.402f * C; tgu[k] = 0.344136f * C; tgv[k] = 0.714136f * C; tb[k] = 1.772f * C;
-		}
-		for (uint32_t y = 0; y < h; y++) {
-			uint8_t *p = out + 4 * ((size_t)y * w);
-			for (uint32_t x = 0; x < w; x++, p += 4) {
-				int yy = RD8(t->data + y * st + x), a, b; uint32_t cx = x / 2, cy = y / 2;
-				if (base == 0x91000000u) { uint32_t cst = st / 2, plane = cst * ((h + 1) / 2); a = RD8(c + cy * cst + cx); b = RD8(c + plane + cy * cst + cx); }
-				else { a = RD8(c + cy * st + cx * 2); b = RD8(c + cy * st + cx * 2 + 1); }
-				int uu, vv; if (sw & 1) { uu = a; vv = b; } else { vv = a; uu = b; }
-				float r = ty[yy] + tr[vv], g = ty[yy] - tgu[uu] - tgv[vv], bl = ty[yy] + tb[uu];
-				r = r < 0 ? 0 : r > 1 ? 1 : r; g = g < 0 ? 0 : g > 1 ? 1 : g; bl = bl < 0 ? 0 : bl > 1 ? 1 : bl;
-				p[0] = (uint8_t)(r * 255.f + 0.5f); p[1] = (uint8_t)(g * 255.f + 0.5f); p[2] = (uint8_t)(bl * 255.f + 0.5f); p[3] = 255;
+#ifdef GFX_NEON
+		if (base == 0x90000000u && ((t->u_mode >> 4) & 3) == 0 && !(t->format & 0xfff)) {
+			yuv420p2_linear_neon(t, out);
+		} else
+#endif
+		{
+			/* YUV420P2 / P3 (a movie's frames: CRI Mana's, every one re-uploaded): yuv_texel's arithmetic, its products from
+			 * tables (the same float operations in the same order: the same bytes), a row at a time. 960x544 took ~12 ms
+			 * through texel() -- over a 60 fps frame by itself */
+			const uint32_t st = (uint32_t)tex_stride(t), c = t->data + st * h; const int full = sw >= 2;
+			float ty[256], tr[256], tgu[256], tgv[256], tb[256];
+			for (int k = 0; k < 256; k++) {
+				float Y = full ? k / 255.f : (k - 16) * (1.f / 219.f), C = full ? (k - 128) / 255.f : (k - 128) * (1.f / 224.f);
+				ty[k] = Y; tr[k] = 1.402f * C; tgu[k] = 0.344136f * C; tgv[k] = 0.714136f * C; tb[k] = 1.772f * C;
+			}
+			for (uint32_t y = 0; y < h; y++) {
+				uint8_t *p = out + 4 * ((size_t)y * w);
+				for (uint32_t x = 0; x < w; x++, p += 4) {
+					int yy = RD8(t->data + y * st + x), a, b; uint32_t cx = x / 2, cy = y / 2;
+					if (base == 0x91000000u) { uint32_t cst = st / 2, plane = cst * ((h + 1) / 2); a = RD8(c + cy * cst + cx); b = RD8(c + plane + cy * cst + cx); }
+					else { a = RD8(c + cy * st + cx * 2); b = RD8(c + cy * st + cx * 2 + 1); }
+					int uu, vv; if (sw & 1) { uu = a; vv = b; } else { vv = a; uu = b; }
+					float r = ty[yy] + tr[vv], g = ty[yy] - tgu[uu] - tgv[vv], bl = ty[yy] + tb[uu];
+					r = r < 0 ? 0 : r > 1 ? 1 : r; g = g < 0 ? 0 : g > 1 ? 1 : g; bl = bl < 0 ? 0 : bl > 1 ? 1 : bl;
+					p[0] = (uint8_t)(r * 255.f + 0.5f); p[1] = (uint8_t)(g * 255.f + 0.5f); p[2] = (uint8_t)(bl * 255.f + 0.5f); p[3] = 255;
+				}
 			}
 		}
 		fast = 1;

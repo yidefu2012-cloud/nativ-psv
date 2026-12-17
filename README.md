@@ -2,7 +2,7 @@
 
 **Android mobile profiles** · [English](ANDROID.md) · [中文说明](README.zh-CN.md)
 
-This fork adds per-game quality presets, aspect selection, touch controls and gyro aiming to Android exports. The first enabled profile is PCSD00001. See the guides for build steps, settings and limits.
+This fork adds per-game quality presets, aspect selection, touch controls and gyro aiming to Android exports. Enabled profiles are PCSD00001 and PCSH00110. See the guides for build steps, settings and limits.
 
 [The upstream repository](https://github.com/Luufen/nativ-SP) is a community fork of [Project Nativ](https://github.com/TheLostPantheon/nativ),
 not an official release; the original README follows [below](#project-nativ). It adds packs for more games, so

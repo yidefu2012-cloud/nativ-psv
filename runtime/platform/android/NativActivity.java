@@ -8,6 +8,7 @@
  * its saves, settings and logs). NATIV_DATA names the data folder for the game (runtime/core/main.c changes into it). */
 package org.projectnativ.app;
 
+import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.system.Os;
@@ -29,13 +30,28 @@ public class NativActivity extends SDLActivity {
     private static final String TAG = "Nativ";
     private final ArrayList<String> args = new ArrayList<>();
 
+    /* The game is landscape, whatever the system says. The manifest says so, but SDL's own setOrientation() picks an
+     * orientation from the window's shape at run time (it turned the game to portrait with the system locked that way),
+     * and it is the only thing that changes the orientation -- so this is where the game's own answer goes. */
+    @Override
+    public void setOrientationBis(int w, int h, boolean hintSet, String hint) {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         try { prepare(); } catch (Exception e) { Log.e(TAG, "the game's start could not be prepared", e); }
         MobileOptions.prepare(this);
         prepareDriver();
         super.onCreate(state);
         MobileOptions.applyDisplay(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
     }
 
     private void prepareDriver() {
